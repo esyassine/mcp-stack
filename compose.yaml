@@ -1,0 +1,72 @@
+# docker compose up --build                     chat en http://127.0.0.1:3070
+# docker compose watch                          igual, y reconstruye al cambiar el código
+# docker compose --profile ollama up --build    añade Ollama en un contenedor
+#
+# El LLM y sus claves se configuran en server/.env, y las tools en mcp-server/.env.
+# Los dos son opcionales: sin ellos valen los valores de .env.example (modo demo).
+name: mcp-ui
+
+services:
+  chat:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    env_file:
+      - server/.env.example
+      - path: server/.env
+        required: false
+    environment: # tiene prioridad sobre los .env
+      HOST: 0.0.0.0 # dentro del contenedor; hacia fuera manda "ports"
+      PORT: 3070
+      MCP_URL: http://mcp-server:3080/mcp
+      MCP_TOKEN: &token ${MCP_TOKEN:-red-interna-de-compose}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/v1}
+    ports:
+      # 127.0.0.1 = solo desde este equipo. No lo quites: el chat no tiene login
+      - "127.0.0.1:${CHAT_PORT:-3070}:3070"
+    depends_on:
+      mcp-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3070/health"]
+      interval: 10s
+      start_period: 10s
+    restart: unless-stopped
+    develop:
+      watch:
+        - { action: rebuild, path: server/src }
+        - { action: rebuild, path: web/src }
+
+  # Sin "ports": solo lo alcanza el chat, por la red interna. Por eso el token puede
+  # tener un valor por defecto; si publicas el puerto, define MCP_TOKEN.
+  mcp-server:
+    build:
+      context: .
+      dockerfile: mcp-server/Dockerfile
+    env_file:
+      - mcp-server/.env.example
+      - path: mcp-server/.env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3080
+      MCP_TOKEN: *token
+      ALLOWED_HOSTS: mcp-server,127.0.0.1,localhost
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3080/health"]
+      interval: 10s
+      start_period: 10s
+    restart: unless-stopped
+    develop:
+      watch:
+        - { action: rebuild, path: mcp-server/src }
+
+  ollama:
+    image: ollama/ollama
+    profiles: [ollama]
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  ollama:
